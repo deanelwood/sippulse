@@ -146,3 +146,51 @@ python sippulse.py --host 203.0.113.20 --transport tls -insecure
 - Uses Python standard library sockets + `ssl` (`sippulse.py`).
 - Parses only SIP status line (`SIP/2.0 <code> <reason>`).
 - Writes machine-friendly JSON only (stdout).
+
+## Build A Standalone Linux Binary
+
+Because this project only uses the Python standard library, it can be bundled into a single executable with PyInstaller.
+
+Important: build the binary on Linux if the target machine is Linux. A macOS build will produce a macOS executable, not a Linux one.
+
+### One-Time Build Setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install pyinstaller
+```
+
+### Build
+
+```bash
+./scripts/build-linux-binary.sh
+```
+
+This produces:
+
+```bash
+dist/sippulse
+```
+
+The output is a self-contained executable, so the Linux host does not need Python installed.
+
+### Run The Binary
+
+```bash
+./dist/sippulse --host sip.example.com --transport udp
+```
+
+### Recommended Build Environment
+
+Build on a Linux machine that is similar to, or older than, the production Linux host's glibc baseline. Good options:
+
+- Build directly on the target Linux host.
+- Build in a small Linux VM.
+- Build in Docker using the same distro family as production.
+
+### Notes
+
+- The binary still relies on the host kernel and common libc compatibility, but not on a Python installation.
+- TLS certificate validation will use the bundled Python/OpenSSL runtime behavior from the build environment.
+- If you want fully reproducible builds in CI, add a Linux job that runs the same script below.
