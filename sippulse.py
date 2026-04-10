@@ -7,6 +7,7 @@ import argparse
 import json
 import socket
 import ssl
+import sys
 import time
 import uuid
 from dataclasses import dataclass
@@ -25,19 +26,30 @@ class ProbeResult:
     response_time_ms: Optional[float]
     success: bool
     error: Optional[str]
+    timeout_layer: Optional[str]
 
-    def to_json(self) -> str:
-        return json.dumps(
-            {
-                "target": self.target,
-                "transport": self.transport,
-                "response_code": self.response_code,
-                "response_reason": self.response_reason,
-                "response_time_ms": self.response_time_ms,
-                "success": self.success,
-                "error": self.error,
-            }
-        )
+    def to_json(self, pretty: bool = False) -> str:
+        payload = {
+            "target": self.target,
+            "transport": self.transport,
+            "response_code": self.response_code,
+            "response_reason": self.response_reason,
+            "response_time_ms": self.response_time_ms,
+            "success": self.success,
+            "error": self.error,
+            "timeout_layer": self.timeout_layer,
+        }
+        if pretty:
+            return json.dumps(payload, indent=2)
+        return json.dumps(payload)
+
+
+class ProbeTimeout(Exception):
+    """Timeout with layer context: network, application, or unknown."""
+
+    def __init__(self, layer: str):
+        super().__init__(f"timeout_{layer}")
+        self.layer = layer
 
 
 def parse_args() -> argparse.Namespace:
@@ -171,6 +183,8 @@ def probe_udp(
             response_data = sock.recv(8192)
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             return response_data, elapsed_ms
+        except socket.timeout as exc:
+            raise ProbeTimeout("unknown") from exc
         except Exception as exc:  # noqa: BLE001
             last_error = exc
         finally:
@@ -188,12 +202,20 @@ def probe_tcp(
     timeout_seconds: float,
     request_builder,
 ) -> tuple[bytes, float]:
-    with socket.create_connection((host, port), timeout=timeout_seconds) as sock:
+    try:
+        sock = socket.create_connection((host, port), timeout=timeout_seconds)
+    except socket.timeout as exc:
+        raise ProbeTimeout("network") from exc
+
+    with sock:
         local_ip, local_port = sock.getsockname()[:2]
         request_data = request_builder(local_ip, local_port)
         start = time.perf_counter()
-        sock.sendall(request_data)
-        response_data = recv_first_response_line(sock, timeout_seconds)
+        try:
+            sock.sendall(request_data)
+            response_data = recv_first_response_line(sock, timeout_seconds)
+        except socket.timeout as exc:
+            raise ProbeTimeout("application") from exc
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         return response_data, elapsed_ms
 
@@ -210,14 +232,29 @@ def probe_tls(
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
 
-    with socket.create_connection((host, port), timeout=timeout_seconds) as raw_sock:
+    try:
+        raw_sock = socket.create_connection((host, port), timeout=timeout_seconds)
+    except socket.timeout as exc:
+        raise ProbeTimeout("network") from exc
+
+    with raw_sock:
         raw_sock.settimeout(timeout_seconds)
-        with context.wrap_socket(raw_sock, server_hostname=host if not insecure else None) as sock:
+        try:
+            tls_sock = context.wrap_socket(
+                raw_sock, server_hostname=host if not insecure else None
+            )
+        except socket.timeout as exc:
+            raise ProbeTimeout("network") from exc
+
+        with tls_sock as sock:
             local_ip, local_port = sock.getsockname()[:2]
             request_data = request_builder(local_ip, local_port)
             start = time.perf_counter()
-            sock.sendall(request_data)
-            response_data = recv_first_response_line(sock, timeout_seconds)
+            try:
+                sock.sendall(request_data)
+                response_data = recv_first_response_line(sock, timeout_seconds)
+            except socket.timeout as exc:
+                raise ProbeTimeout("application") from exc
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             return response_data, elapsed_ms
 
@@ -264,6 +301,7 @@ def run_probe(args: argparse.Namespace) -> ProbeResult:
                 response_time_ms=round(elapsed_ms, 3),
                 success=False,
                 error="invalid_sip_response",
+                timeout_layer=None,
             )
         return ProbeResult(
             target=target,
@@ -273,8 +311,9 @@ def run_probe(args: argparse.Namespace) -> ProbeResult:
             response_time_ms=round(elapsed_ms, 3),
             success=True,
             error=None,
+            timeout_layer=None,
         )
-    except socket.timeout:
+    except ProbeTimeout as exc:
         return ProbeResult(
             target=target,
             transport=transport,
@@ -282,7 +321,8 @@ def run_probe(args: argparse.Namespace) -> ProbeResult:
             response_reason=None,
             response_time_ms=None,
             success=False,
-            error="timeout",
+            error=f"timeout_{exc.layer}",
+            timeout_layer=exc.layer,
         )
     except ssl.SSLError as exc:
         return ProbeResult(
@@ -293,6 +333,7 @@ def run_probe(args: argparse.Namespace) -> ProbeResult:
             response_time_ms=None,
             success=False,
             error=f"tls_error: {exc}",
+            timeout_layer=None,
         )
     except OSError as exc:
         return ProbeResult(
@@ -303,6 +344,7 @@ def run_probe(args: argparse.Namespace) -> ProbeResult:
             response_time_ms=None,
             success=False,
             error=f"network_error: {exc}",
+            timeout_layer=None,
         )
     except Exception as exc:  # noqa: BLE001
         return ProbeResult(
@@ -313,13 +355,14 @@ def run_probe(args: argparse.Namespace) -> ProbeResult:
             response_time_ms=None,
             success=False,
             error=f"error: {exc}",
+            timeout_layer=None,
         )
 
 
 def main() -> int:
     args = parse_args()
     result = run_probe(args)
-    print(result.to_json())
+    print(result.to_json(pretty=sys.stdout.isatty()))
     return 0 if result.success else 1
 
 

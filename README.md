@@ -80,7 +80,8 @@ Output will be a single JSON object:
   "response_reason": "OK",
   "response_time_ms": 34.7,
   "success": true,
-  "error": null
+  "error": null,
+  "timeout_layer": null
 }
 ```
 
@@ -94,9 +95,16 @@ Output will be a single JSON object:
   "response_reason": null,
   "response_time_ms": null,
   "success": false,
-  "error": "timeout"
+  "error": "timeout_network",
+  "timeout_layer": "network"
 }
 ```
+
+Timeout classification values:
+
+- `timeout_network`: timeout before transport/session was established (for example TCP connect timeout).
+- `timeout_application`: transport connected but no SIP response before timeout.
+- `timeout_unknown`: timeout happened but cannot be cleanly attributed (typically UDP).
 
 ## Exit Code Behavior
 
