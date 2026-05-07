@@ -4,27 +4,32 @@ SIPPulse is a lightweight Python CLI tool for sending a SIP `OPTIONS` probe to a
 
 This project is intentionally scoped for a simple availability/latency check, not a full SIP stack.
 
+## Features
+
+- UDP, TCP, and TLS SIP `OPTIONS` probes.
+- JSON output suitable for scripts and monitoring checks.
+- Response code, reason phrase, and round-trip timing.
+- Timeout classification for network vs application-layer failures where the transport makes that distinction possible.
+- Python standard library runtime only.
+
 ## Why This Exists
 
 This was built because I could not find a simple SIP `OPTIONS` ping tool that also supports TLS in the same minimal CLI workflow.
 
-## MVP Goals
+## Installation
 
-- Send a SIP `OPTIONS` request to a destination endpoint.
-- Support transports:
-  - `udp` (clear)
-  - `tcp` (clear)
-  - `tls` (encrypted over TCP)
-- Measure request/response round-trip time in milliseconds.
-- Parse and return the SIP response status code.
-- Output a single JSON bundle to stdout.
+Run directly from source:
 
-## Non-Goals (Initial Version)
+```bash
+python3 sippulse.py --help
+```
 
-- SIP registration, authentication, dialogs, or call flows.
-- SDP/media negotiation.
-- Retransmit logic beyond basic timeout handling.
-- Full RFC-complete SIP parser.
+Or install from a local checkout:
+
+```bash
+python3 -m pip install .
+sippulse --help
+```
 
 ## CLI Interface
 
@@ -111,6 +116,13 @@ Timeout classification values:
 - `0`: Probe completed and a SIP response was received.
 - `1`: Probe failed (timeout, network error, TLS handshake failure, parse error).
 
+## Non-Goals
+
+- SIP registration, authentication, dialogs, or call flows.
+- SDP/media negotiation.
+- Retransmit logic beyond basic timeout handling.
+- Full RFC-complete SIP parser.
+
 ## Usage Examples
 
 ### UDP
@@ -147,6 +159,14 @@ python sippulse.py --host 203.0.113.20 --transport tls -insecure
 - Parses only SIP status line (`SIP/2.0 <code> <reason>`).
 - Writes machine-friendly JSON only (stdout).
 
+## Development
+
+Run the test suite:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
 ## Build A Standalone Linux Binary
 
 Because this project only uses the Python standard library, it can be bundled into a single executable with PyInstaller.
@@ -173,7 +193,7 @@ This produces:
 dist/sippulse
 ```
 
-The output is a self-contained executable, so the Linux host does not need Python installed.
+The output is a self-contained executable, so the Linux host does not need Python installed. The generated `dist/` and `build/` directories are intentionally ignored by git.
 
 ### Run The Binary
 
@@ -194,3 +214,7 @@ Build on a Linux machine that is similar to, or older than, the production Linux
 - The binary still relies on the host kernel and common libc compatibility, but not on a Python installation.
 - TLS certificate validation will use the bundled Python/OpenSSL runtime behavior from the build environment.
 - If you want fully reproducible builds in CI, add a Linux job that runs the same script below.
+
+## License
+
+SIPPulse is released under the MIT License. See [LICENSE](LICENSE).
